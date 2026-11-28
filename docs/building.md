@@ -66,7 +66,7 @@ The launcher finds `build/native/<year>` from a source checkout. Installed packa
 
 1. Update `bg_version.py` and `CHANGELOG.md`.
 2. Build and test all native outputs and the maintained regressions.
-3. Run `python tools/build-release.py --version 1.0.3` (substitute the release version). The builder requires all six binaries and the public updater, and includes corresponding native source, build instructions, notices and checksums. Licensing and credential modules are rejected.
+3. Run `python tools/build-release.py --version 1.0.4` (substitute the release version). The builder requires all six binaries and the public updater, and includes corresponding native source, build instructions, notices and checksums. Licensing and credential modules are rejected.
 4. Install that exact ZIP into a disposable scripts directory and run its packaged runtime in a fresh Maya process.
 5. Commit source only, create `v<version>` at the tested commit, and push it.
 6. Create a GitHub Release for that tag and upload `Bake_Master_<version>_Windows_x64.zip` plus its external checksum. Each release contains only the assets for its own version.
@@ -79,6 +79,6 @@ The archive's `SHA256.txt` describes its complete file list. The updater validat
 
 The launcher coordinates application on the Maya main thread after plugin work becomes idle. Unchanged native binaries remain in place during Python updates. A change to a native module already loaded in Maya requires a restart before application. Validate both paths using a disposable installation; do not simulate a new binary by loading a module for the wrong ABI. Source checkouts under `src/Bake_Groups` are excluded from automatic replacement.
 
-Version 1.0.0 has no updater. Users must manually install 1.0.1 or a later complete package once before using the in-plugin update workflow. Existing 1.0.1 / 1.0.2 installations can update directly to 1.0.3.
+Version 1.0.0 has no updater. Users must manually install 1.0.1 or a later complete package once before using the in-plugin update workflow. Existing 1.0.1 / 1.0.2 installations can update directly to 1.0.4.
 
 Do not commit binaries, SDKs, ZIPs, local credentials or machine-specific paths. Keep subsequent open-source version history; the initial historical cleanup is not a recurring release practice.

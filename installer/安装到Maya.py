@@ -261,7 +261,8 @@ import maya.cmds as cmds
 path = os.path.join(cmds.internalVar(userScriptDir=True), "Bake_Groups", "launcher.py")
 namespace = {"__file__": path, "__name__": "__main__"}
 with open(path, "rb") as stream:
-    exec(compile(stream.read(), path, "exec"), namespace, namespace)
+    source = stream.read()
+exec(compile(source, path, "exec"), namespace, namespace)
 '''
 
 

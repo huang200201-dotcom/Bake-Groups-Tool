@@ -242,23 +242,6 @@ def _launch_updated_runtime(runtime_dir):
     return namespace["main"](_skip_update=True)
 
 
-def _unload_runtime_modules(runtime_dir):
-    """Unload all pure-Python modules belonging to this runtime, keeping native extensions."""
-    for name in RUNTIME_MODULES:
-        sys.modules.pop(name, None)
-    for name, module in list(sys.modules.items()):
-        if name.rsplit(".", 1)[-1] == "bg_math_core":
-            continue
-        module_path = getattr(module, "__file__", None)
-        if not module_path or module_path.lower().endswith((".pyd", ".so", ".dll")):
-            continue
-        try:
-            if _path_is_inside(module_path, runtime_dir):
-                sys.modules.pop(name, None)
-        except Exception:
-            continue
-
-
 def main(_skip_update=False):
     runtime_dir = os.path.dirname(os.path.abspath(__file__))
     if not _skip_update and _apply_ready_update(runtime_dir):
@@ -267,7 +250,8 @@ def main(_skip_update=False):
     if _restore_existing_ui(runtime_dir):
         return sys.modules["bg_main_window"].bake_manager_ui
     _shutdown_existing_bake_groups_ui()
-    _unload_runtime_modules(runtime_dir)
+    for name in RUNTIME_MODULES:
+        sys.modules.pop(name, None)
     module = importlib.import_module("bg_main_window")
     module.main()
     return getattr(module, "bake_manager_ui", None)

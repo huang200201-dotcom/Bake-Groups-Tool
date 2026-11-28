@@ -227,50 +227,24 @@ class HelperOptimizationTests(unittest.TestCase):
         self.assertAlmostEqual(closest.y, 0.25)
         self.assertAlmostEqual(closest.z, 0.0)
 
-    def test_launcher_dynamic_unload_keeps_native_and_external_modules(self):
-        cmds = types.ModuleType("maya.cmds")
-        maya = types.ModuleType("maya")
-        maya.cmds = cmds
-        saved_maya = sys.modules.get("maya")
-        saved_cmds = sys.modules.get("maya.cmds")
-        sys.modules["maya"] = maya
-        sys.modules["maya.cmds"] = cmds
-        try:
-            spec = importlib.util.spec_from_file_location("launcher_unload_test", RUNTIME / "launcher.py")
-            launcher = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(launcher)
-        finally:
-            if saved_maya is None:
-                sys.modules.pop("maya", None)
-            else:
-                sys.modules["maya"] = saved_maya
-            if saved_cmds is None:
-                sys.modules.pop("maya.cmds", None)
-            else:
-                sys.modules["maya.cmds"] = saved_cmds
-
-        with tempfile.TemporaryDirectory() as tmp:
-            runtime_dir = os.path.join(tmp, "Bake_Groups")
-            os.makedirs(runtime_dir)
-            extra_mod = types.ModuleType("_test_bg_extra_submodule")
-            extra_mod.__file__ = os.path.join(runtime_dir, "extra_sub.py")
-            native_mod = types.ModuleType("bg_math_core")
-            native_mod.__file__ = os.path.join(runtime_dir, "bin", "2027", "bg_math_core.pyd")
-            outside_mod = types.ModuleType("_test_outside_mod")
-            outside_mod.__file__ = os.path.join(tmp, "outside.py")
-
-            sys.modules["_test_bg_extra_submodule"] = extra_mod
-            sys.modules["bg_math_core"] = native_mod
-            sys.modules["_test_outside_mod"] = outside_mod
-            try:
-                launcher._unload_runtime_modules(runtime_dir)
-                self.assertNotIn("_test_bg_extra_submodule", sys.modules)
-                self.assertIn("bg_math_core", sys.modules)
-                self.assertIn("_test_outside_mod", sys.modules)
-            finally:
-                sys.modules.pop("_test_bg_extra_submodule", None)
-                sys.modules.pop("bg_math_core", None)
-                sys.modules.pop("_test_outside_mod", None)
+    def test_installer_shelf_command_closes_launcher_before_exec(self):
+        installer_path = ROOT / "installer" / "安装到Maya.py"
+        spec = importlib.util.spec_from_file_location("installer_shelf_test", installer_path)
+        installer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(installer)
+        cmd = installer._shelf_command()
+        tree = ast.parse(cmd)
+        # Ensure exec(...) is NOT nested inside a `with open(...)` block; on Windows
+        # keeping launcher.py open while exec runs blocks os.replace() during updates.
+        for node in ast.walk(tree):
+            if isinstance(node, ast.With):
+                for inner in ast.walk(node):
+                    if isinstance(inner, ast.Call) and isinstance(inner.func, ast.Name):
+                        self.assertNotEqual(
+                            inner.func.id,
+                            "exec",
+                            "Shelf command must close launcher.py before calling exec()",
+                        )
 
     def test_no_bare_except_clauses_in_runtime_python(self):
         bare = []

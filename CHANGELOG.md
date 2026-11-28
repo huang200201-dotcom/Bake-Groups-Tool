@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.4 — 2026-11-28
+
+- Fixed a Windows file-locking bug where the drag-and-drop installer's shelf button kept `launcher.py` open during `exec()`, causing staged updates that modified `launcher.py` to roll back on Maya restart.
+- Restored byte-for-byte `launcher.py` compatibility with `1.0.1` / `1.0.2` so existing installations upgrade seamlessly to `1.0.4` via the built-in online updater without reinstalling the shelf button.
+- Added a regression test ensuring the shelf button command closes `launcher.py` before calling `exec()`.
+
 ## 1.0.3 — 2026-11-28
 
 - Native C++ performance upgrades (`bg_math_core.cpp`): zero-copy `float64` buffer protocol (`array.array('d')`), cache-friendly longest-extent iterative KDTree, BVH-accelerated surface matching (`calculate_surface_match`), extended `PointCloudIndex` (`min_distance` / `coverage_stats`), stronger spatial hashing, and `/O2 /GL /LTCG /W4` CMake alignment.
