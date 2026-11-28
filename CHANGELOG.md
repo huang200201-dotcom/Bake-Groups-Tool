@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.3 — 2026-11-28
+
+- Native C++ performance upgrades (`bg_math_core.cpp`): zero-copy `float64` buffer protocol (`array.array('d')`), cache-friendly longest-extent iterative KDTree, BVH-accelerated surface matching (`calculate_surface_match`), extended `PointCloudIndex` (`min_distance` / `coverage_stats`), stronger spatial hashing, and `/O2 /GL /LTCG /W4` CMake alignment.
+- Worker & Maya runtime optimizations: cached `PointCloudIndex` reuse in `HPGroupingWorker`, zero-copy buffers in `LPMatchingWorker`, `MMeshIntersector` + AABB pruning for Cage fitting and intersection detection, compressed vertex range selection for independent island vertex colors, O(1) DAG prefix check for `is_descendant_of`, and dynamic runtime module unloading on reload.
+- Fixed active-window disabling during LP caching, added cancel responsiveness during edge stats collection, removed redundant bounding-box queries, and eliminated all bare `except:` clauses.
+- Completed Japanese and Russian workflow translations in `bg_localization.py` with automated localization parity tests, and added an automated 6-ABI GitHub Actions release workflow.
+- Existing 1.0.1 / 1.0.2 installations can update directly to 1.0.3 through the built-in updater (because the native `.pyd` module is upgraded, Maya will stage the update and apply it automatically after restarting Maya).
+
 ## 1.0.2 — 2026-09-29
 
 - Restored automatic hiding of newly generated final models while preserving source-model visibility and the state present before export.
