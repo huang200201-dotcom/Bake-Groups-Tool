@@ -1,0 +1,286 @@
+"""Regressions for localization parity, Maya helpers, range compression, and hygiene."""
+import ast
+import importlib.util
+import json
+import math
+import os
+import re
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = ROOT / "src" / "Bake_Groups"
+L10N_DIR = RUNTIME / "localization"
+PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
+
+
+def _extract_placeholders(text):
+    return set(PLACEHOLDER_RE.findall(str(text or "")))
+
+
+def _make_ast_module(body):
+    try:
+        mod = ast.Module(body=body, type_ignores=[])
+    except TypeError:  # Python 3.7
+        mod = ast.Module(body=body)
+    ast.fix_missing_locations(mod)
+    return mod
+
+
+class LocalizationParityTests(unittest.TestCase):
+    def test_json_catalogs_have_identical_keys_and_placeholders(self):
+        catalogs = {}
+        for code in ("en", "zh-CN", "ja", "ru"):
+            path = L10N_DIR / f"{code}.json"
+            self.assertTrue(path.is_file(), f"Missing localization catalog: {path}")
+            catalogs[code] = json.loads(path.read_text(encoding="utf-8-sig"))
+
+        en_texts = catalogs["en"]["texts"]
+        en_tips = catalogs["en"]["tooltips"]
+        for code, data in catalogs.items():
+            self.assertEqual(set(data["texts"].keys()), set(en_texts.keys()), f"texts mismatch in {code}")
+            self.assertEqual(set(data["tooltips"].keys()), set(en_tips.keys()), f"tooltips mismatch in {code}")
+            for key, value in data["texts"].items():
+                self.assertTrue(str(value).strip(), f"Empty text for {code}:{key}")
+                self.assertEqual(
+                    _extract_placeholders(value),
+                    _extract_placeholders(en_texts[key]),
+                    f"Placeholder mismatch in {code}:{key}",
+                )
+
+    def test_inline_workflow_and_update_texts_cover_all_languages(self):
+        spec = importlib.util.spec_from_file_location("bg_l10n_parity", RUNTIME / "bg_localization.py")
+        qt_dummy = types.ModuleType("PySide6")
+        qt_dummy.QtWidgets = types.SimpleNamespace(
+            QPushButton=type("QPushButton", (), {}),
+            QToolButton=type("QToolButton", (), {}),
+            QCheckBox=type("QCheckBox", (), {}),
+            QLabel=type("QLabel", (), {}),
+            QLineEdit=type("QLineEdit", (), {}),
+            QComboBox=type("QComboBox", (), {}),
+            QMenu=type("QMenu", (), {}),
+            QWidget=type("QWidget", (), {}),
+        )
+        qt_dummy.QtGui = types.SimpleNamespace(QAction=type("QAction", (), {}))
+        qt_dummy.QtCore = types.SimpleNamespace(Qt=types.SimpleNamespace(ToolTipRole=0))
+        old_qt = sys.modules.get("PySide6")
+        sys.modules["PySide6"] = qt_dummy
+        try:
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        finally:
+            if old_qt is None:
+                sys.modules.pop("PySide6", None)
+            else:
+                sys.modules["PySide6"] = old_qt
+
+        for table_name in ("_WORKFLOW_TEXTS", "_UPDATE_TEXTS"):
+            table = getattr(module, table_name)
+            en_map = table["en"]
+            for code in ("en", "zh-CN", "ja", "ru"):
+                self.assertIn(code, table, f"{table_name} missing {code}")
+                self.assertEqual(set(table[code].keys()), set(en_map.keys()), f"{table_name}[{code}] keys mismatch")
+                for key, value in table[code].items():
+                    self.assertTrue(str(value).strip(), f"Empty entry in {table_name}[{code}][{key}]")
+                    self.assertEqual(
+                        _extract_placeholders(value),
+                        _extract_placeholders(en_map[key]),
+                        f"Placeholder mismatch in {table_name}[{code}][{key}]",
+                    )
+
+
+class HelperOptimizationTests(unittest.TestCase):
+    def test_compress_vertex_ranges(self):
+        tree = ast.parse((RUNTIME / "bg_final_export.py").read_text(encoding="utf-8-sig"))
+        cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "FinalExportProcessor")
+        method = next(
+            node for node in cls.body
+            if isinstance(node, ast.FunctionDef) and node.name == "_compress_vertex_ranges"
+        )
+        mod = _make_ast_module([method])
+        ns = {}
+        exec(compile(mod, "bg_final_export.py", "exec"), ns)
+        compress = ns["_compress_vertex_ranges"]
+
+        self.assertEqual(compress("meshShape", []), [])
+        self.assertEqual(compress("meshShape", [5]), ["meshShape.vtx[5]"])
+        self.assertEqual(
+            compress("meshShape", [3, 1, 2, 0, 7, 8, 12, 2]),
+            ["meshShape.vtx[0:3]", "meshShape.vtx[7:8]", "meshShape.vtx[12]"],
+        )
+
+    def test_is_descendant_of_uses_exact_dag_prefix(self):
+        fake_paths = {
+            "root": "|root",
+            "child": "|root|child",
+            "deep": "|root|child|mesh",
+            "sibling": "|root_other|mesh",
+        }
+        fake_cmds = types.SimpleNamespace(
+            objExists=lambda name: name in fake_paths,
+            ls=lambda name, long=True: [fake_paths[name]] if name in fake_paths else [],
+            listRelatives=lambda *a, **kw: (_ for _ in ()).throw(AssertionError("should not enumerate descendants")),
+        )
+        tree = ast.parse((RUNTIME / "bg_core.py").read_text(encoding="utf-8-sig"))
+        cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "MayaCore")
+        method = next(
+            node for node in cls.body
+            if isinstance(node, ast.FunctionDef) and node.name == "is_descendant_of"
+        )
+        mod = _make_ast_module([method])
+        ns = {"cmds": fake_cmds}
+        exec(compile(mod, "bg_core.py", "exec"), ns)
+        is_desc = ns["is_descendant_of"]
+
+        self.assertTrue(is_desc("child", "root"))
+        self.assertTrue(is_desc("deep", "root"))
+        self.assertFalse(is_desc("root", "root"))
+        self.assertFalse(is_desc("sibling", "root"))
+        self.assertFalse(is_desc("missing", "root"))
+
+    def test_cage_surface_probe_supports_intersector_and_aabb_distance(self):
+        class FakePoint:
+            def __init__(self, x, y, z):
+                self.x, self.y, self.z = float(x), float(y), float(z)
+
+            def __mul__(self, offset):
+                return FakePoint(self.x + offset, self.y, self.z)
+
+        class FakeMatrix:
+            def __init__(self, shift):
+                self.shift = shift
+
+            def inverse(self):
+                return -self.shift
+
+        class FakeHit:
+            def __init__(self, point, face):
+                self.point = point
+                self.face = face
+
+        class FakeIntersector:
+            def __init__(self):
+                self.created = False
+
+            def create(self, node):
+                self.created = True
+
+            def getClosestPoint(self, local_point):
+                return FakeHit(FakePoint(local_point.x, local_point.y, 0.0), 7)
+
+        class FakeBBox:
+            def __init__(self):
+                self.min = FakePoint(-1.0, -1.0, -1.0)
+                self.max = FakePoint(1.0, 1.0, 1.0)
+
+            def transformUsing(self, matrix):
+                self.min = FakePoint(self.min.x + matrix.shift, self.min.y, self.min.z)
+                self.max = FakePoint(self.max.x + matrix.shift, self.max.y, self.max.z)
+
+        class FakeDag:
+            def extendToShape(self):
+                return None
+
+            def inclusiveMatrix(self):
+                return FakeMatrix(10.0)
+
+            def node(self):
+                return object()
+
+        class FakeSel:
+            def add(self, node):
+                return None
+
+            def getDagPath(self, idx):
+                return FakeDag()
+
+        fake_om = types.SimpleNamespace(
+            MSelectionList=FakeSel,
+            MFnMesh=lambda dag: types.SimpleNamespace(dag=dag),
+            MFnDagNode=lambda dag: types.SimpleNamespace(boundingBox=FakeBBox()),
+            MMeshIntersector=FakeIntersector,
+            MPoint=lambda pt: FakePoint(pt.x, pt.y, pt.z),
+            MSpace=types.SimpleNamespace(kWorld=1),
+        )
+        # Monkey-patch FakePoint.__mul__ to accept FakeMatrix too.
+        orig_mul = FakePoint.__mul__
+        FakePoint.__mul__ = lambda self, other: orig_mul(self, other.shift if isinstance(other, FakeMatrix) else other)
+
+        tree = ast.parse((RUNTIME / "bg_cage.py").read_text(encoding="utf-8-sig"))
+        selected = [node for node in tree.body if isinstance(node, (ast.ClassDef, ast.FunctionDef))]
+        ns = {"om": fake_om, "math": math, "cmds": types.SimpleNamespace(), "CAGE_SUFFIX": "_cage"}
+        exec(compile(_make_ast_module(selected), "bg_cage.py", "exec"), ns)
+        mgr = ns["CageManager"]
+
+        probe = mgr._build_surface_probe("hp_mesh")
+        self.assertIsNotNone(probe["intersector"])
+        self.assertEqual(probe["bmin"], (9.0, -1.0, -1.0))
+        self.assertEqual(probe["bmax"], (11.0, 1.0, 1.0))
+        self.assertAlmostEqual(mgr._probe_aabb_distance_sq(probe, FakePoint(14.0, 0.0, 0.0)), 9.0)
+        closest, face = mgr._probe_closest_world(probe, FakePoint(10.5, 0.25, 3.0))
+        self.assertEqual(face, 7)
+        self.assertAlmostEqual(closest.x, 10.5)
+        self.assertAlmostEqual(closest.y, 0.25)
+        self.assertAlmostEqual(closest.z, 0.0)
+
+    def test_launcher_dynamic_unload_keeps_native_and_external_modules(self):
+        cmds = types.ModuleType("maya.cmds")
+        maya = types.ModuleType("maya")
+        maya.cmds = cmds
+        saved_maya = sys.modules.get("maya")
+        saved_cmds = sys.modules.get("maya.cmds")
+        sys.modules["maya"] = maya
+        sys.modules["maya.cmds"] = cmds
+        try:
+            spec = importlib.util.spec_from_file_location("launcher_unload_test", RUNTIME / "launcher.py")
+            launcher = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(launcher)
+        finally:
+            if saved_maya is None:
+                sys.modules.pop("maya", None)
+            else:
+                sys.modules["maya"] = saved_maya
+            if saved_cmds is None:
+                sys.modules.pop("maya.cmds", None)
+            else:
+                sys.modules["maya.cmds"] = saved_cmds
+
+        with tempfile.TemporaryDirectory() as tmp:
+            runtime_dir = os.path.join(tmp, "Bake_Groups")
+            os.makedirs(runtime_dir)
+            extra_mod = types.ModuleType("_test_bg_extra_submodule")
+            extra_mod.__file__ = os.path.join(runtime_dir, "extra_sub.py")
+            native_mod = types.ModuleType("bg_math_core")
+            native_mod.__file__ = os.path.join(runtime_dir, "bin", "2027", "bg_math_core.pyd")
+            outside_mod = types.ModuleType("_test_outside_mod")
+            outside_mod.__file__ = os.path.join(tmp, "outside.py")
+
+            sys.modules["_test_bg_extra_submodule"] = extra_mod
+            sys.modules["bg_math_core"] = native_mod
+            sys.modules["_test_outside_mod"] = outside_mod
+            try:
+                launcher._unload_runtime_modules(runtime_dir)
+                self.assertNotIn("_test_bg_extra_submodule", sys.modules)
+                self.assertIn("bg_math_core", sys.modules)
+                self.assertIn("_test_outside_mod", sys.modules)
+            finally:
+                sys.modules.pop("_test_bg_extra_submodule", None)
+                sys.modules.pop("bg_math_core", None)
+                sys.modules.pop("_test_outside_mod", None)
+
+    def test_no_bare_except_clauses_in_runtime_python(self):
+        bare = []
+        for path in sorted(RUNTIME.rglob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8-sig"), filename=str(path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ExceptHandler) and node.type is None:
+                    bare.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(bare, [], f"Bare except clauses found: {bare}")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

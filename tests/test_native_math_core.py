@@ -3,6 +3,7 @@
 Set BG_NATIVE_TEST_BIN to build/native/<Maya year> and run with that Maya
 release's CPython ABI. Standard test discovery skips this suite without a binary.
 """
+import array
 import math
 import os
 import random
@@ -166,6 +167,115 @@ class NativeGeometryTests(unittest.TestCase):
         assert owner[0][2] == 100.0 and owner[3][2] == 100.0
 
         assert bg_math_core.generate_fingerprint_data(cube, [0.0, 0.0, 0.0]).startswith("v8_")
+
+    def test_zero_copy_double_buffers_and_extended_point_cloud_index(self):
+        rng = random.Random(2026)
+        source_list = [rng.uniform(-50.0, 50.0) for _ in range(97 * 3)]
+        target_list = [rng.uniform(-50.0, 50.0) for _ in range(131 * 3)]
+        source_buf = array.array("d", source_list)
+        target_buf = array.array("d", target_list)
+
+        expected_avg = brute_avg(source_list, target_list)
+        expected_min = brute_min(source_list, target_list)
+
+        self.assertAlmostEqual(
+            bg_math_core.calculate_avg_distance(source_buf, target_buf),
+            expected_avg,
+            places=9,
+        )
+        self.assertAlmostEqual(
+            bg_math_core.calculate_min_distance(source_buf, target_buf),
+            expected_min,
+            places=9,
+        )
+
+        index = bg_math_core.PointCloudIndex(target_buf)
+        self.assertEqual(index.target_point_count, 131)
+        self.assertAlmostEqual(index.average_distance(source_buf), expected_avg, places=9)
+        self.assertAlmostEqual(index.min_distance(source_buf), expected_min, places=9)
+
+        tol = 18.0
+        cov_ref, avg_ref = bg_math_core.calculate_coverage_stats(source_list, target_list, tol)
+        cov_idx, avg_idx = index.coverage_stats(source_buf, tol)
+        self.assertAlmostEqual(cov_idx, cov_ref, places=12)
+        self.assertAlmostEqual(avg_idx, avg_ref, places=12)
+
+        # Elongated geometry (thin pipe) tests longest-extent KD-tree splits.
+        pipe_a = array.array("d")
+        pipe_b = array.array("d")
+        for i in range(120):
+            pipe_a.extend((i * 1.0, rng.uniform(-0.01, 0.01), rng.uniform(-0.01, 0.01)))
+            pipe_b.extend((i * 1.0 + 0.1, rng.uniform(-0.01, 0.01), rng.uniform(-0.01, 0.01)))
+        self.assertAlmostEqual(
+            bg_math_core.calculate_avg_distance(pipe_a, pipe_b),
+            brute_avg(list(pipe_a), list(pipe_b)),
+            places=9,
+        )
+
+        # Buffer protocol works on collision, symmetry, shape, fingerprint, and resolver.
+        self.assertTrue(bg_math_core.check_mesh_collision(
+            array.array("d", [0.0, 0.0, 0.0]),
+            array.array("d", [0.005, 0.0, 0.0]),
+            0.01,
+        ))
+        self.assertTrue(bg_math_core.are_symmetric(
+            array.array("d", [-1.0, 0.0, 0.0, -2.0, 1.0, 0.0, -3.0, 0.0, 1.0]),
+            array.array("d", [1.0, 0.0, 0.0, 2.0, 1.0, 0.0, 3.0, 0.0, 1.0]),
+            0.01,
+        ))
+        self.assertEqual(
+            bg_math_core.resolve_hp_collision(
+                array.array("d", [0.0, 0.0, 0.0]),
+                [array.array("d", [5.0, 0.0, 0.0]), array.array("d", [0.1, 0.0, 0.0])],
+            ),
+            1,
+        )
+        metrics_v2 = bg_math_core.analyze_mesh_shape_v2(pipe_a)
+        self.assertGreater(metrics_v2.elongation, 100.0)
+        self.assertTrue(
+            bg_math_core.generate_fingerprint_data(pipe_a, array.array("d", [0.0, 0.0, 0.0])).startswith("v120_")
+        )
+
+    def test_surface_bvh_matches_exact_point_triangle_distance(self):
+        rng = random.Random(4242)
+        # Build a multi-triangle mesh (220 triangles) to exercise deep BVH splits.
+        triangles = array.array("d")
+        tri_list = []
+        for _ in range(220):
+            cx, cy, cz = rng.uniform(-30.0, 30.0), rng.uniform(-30.0, 30.0), rng.uniform(-30.0, 30.0)
+            a = (cx, cy, cz)
+            b = (cx + rng.uniform(0.2, 2.0), cy + rng.uniform(-1.0, 1.0), cz + rng.uniform(-1.0, 1.0))
+            c = (cx + rng.uniform(-1.0, 1.0), cy + rng.uniform(0.2, 2.0), cz + rng.uniform(-1.0, 1.0))
+            triangles.extend(a + b + c)
+            tri_list.append((a, b, c))
+
+        samples = array.array("d")
+        sample_pts = []
+        for _ in range(45):
+            pt = (rng.uniform(-35.0, 35.0), rng.uniform(-35.0, 35.0), rng.uniform(-35.0, 35.0))
+            samples.extend(pt)
+            sample_pts.append(pt)
+
+        # Reference: evaluate each sample against single-triangle surface calls
+        # (guaranteed linear leaf with no BVH split) and take the minimum.
+        tol = 2.5
+        expected_dists = []
+        expected_hits = 0
+        for pt in sample_pts:
+            pt_list = list(pt)
+            best = float("inf")
+            for a, b, c in tri_list:
+                tri_flat = list(a + b + c)
+                d = bg_math_core.calculate_surface_match(pt_list, tri_flat, pt_list, tri_flat, tol)["hp_to_lp_distance"]
+                if d < best:
+                    best = d
+            expected_dists.append(best)
+            if best <= tol:
+                expected_hits += 1
+
+        surface = bg_math_core.calculate_surface_match(samples, triangles, samples, triangles, tol)
+        self.assertAlmostEqual(surface["hp_to_lp_distance"], sum(expected_dists) / len(expected_dists), places=9)
+        self.assertAlmostEqual(surface["hp_coverage"], expected_hits / float(len(sample_pts)), places=12)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

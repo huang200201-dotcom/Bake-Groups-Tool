@@ -2785,7 +2785,7 @@ class BakeManagerUI(MayaQWidgetDockableMixin, QtWidgets.QMainWindow, _Cooperativ
             try:
                 if cmds.scriptJob(exists=job_id):
                     cmds.scriptJob(kill=job_id, force=True)
-            except:
+            except Exception:
                 pass
         self.script_jobs = []
         self.remove_bg_undo_shortcut()
@@ -3931,7 +3931,7 @@ def main():
 
     try:
         cmds.workspaceControl(bg_core.BakeConfig.WORKSPACE_NAME, e=True, restore=True)
-    except:
+    except Exception:
         pass
 
 

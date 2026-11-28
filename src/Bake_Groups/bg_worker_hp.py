@@ -464,7 +464,7 @@ class HPGroupingWorker(QtCore.QThread):
     def __init__(self, hp_data, lp_data, hp_verts_cache, lp_verts_cache, hp_holes_cache,
                  threshold_pct, group_limit, custom_clusters_dict=None,
                  locked_names=None, strategy=1, use_symmetry=True,
-                 bolt_elongation=2.5, bolt_symmetry=0.8, wire_elongation=6.0, # wire_elongation СѓРІРµР»РёС‡РµРЅ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ
+                 bolt_elongation=2.5, bolt_symmetry=0.8, wire_elongation=6.0,  # higher default wire_elongation threshold
                  compound_link_verts=8, compound_link_dist_pct=0.1,
                  detect_floaters=True, floater_radius=0.3,
                  grouping_mode="legacy_compact",
@@ -566,6 +566,39 @@ class HPGroupingWorker(QtCore.QThread):
         self.summary_lines = []
         groups = {}
         linked_mesh_names = set()
+
+        native_index_cache = {}
+        _point_cloud_index_cls = getattr(bg_math_core, "PointCloudIndex", None) if HAS_MATH_CORE else None
+
+        def _get_native_index(cache_key, flat_verts):
+            if _point_cloud_index_cls is None or not flat_verts:
+                return None
+            if cache_key in native_index_cache:
+                return native_index_cache[cache_key]
+            try:
+                index = _point_cloud_index_cls(flat_verts)
+            except Exception:
+                index = None
+            native_index_cache[cache_key] = index
+            return index
+
+        def _cached_avg_distance(source_verts, target_key, target_verts):
+            index = _get_native_index(target_key, target_verts)
+            if index is not None:
+                return index.average_distance(source_verts)
+            return bg_math_core.calculate_avg_distance(source_verts, target_verts)
+
+        def _cached_min_distance(source_verts, target_key, target_verts):
+            index = _get_native_index(target_key, target_verts)
+            if index is not None and hasattr(index, "min_distance"):
+                return index.min_distance(source_verts)
+            return bg_math_core.calculate_min_distance(source_verts, target_verts)
+
+        def _cached_coverage_stats(source_verts, target_key, target_verts, tolerance):
+            index = _get_native_index(target_key, target_verts)
+            if index is not None and hasattr(index, "coverage_stats"):
+                return index.coverage_stats(source_verts, tolerance)
+            return bg_math_core.calculate_coverage_stats(source_verts, target_verts, tolerance)
 
         strategy_name = ["Spatial Volume Match", "PCA Shape Alignment", "Topology Fingerprint"][self.strategy] if self.strategy in (0, 1, 2) else str(self.strategy)
         safe_grouping = self.grouping_mode in ("conflict_safe", "one_lp_per_group")
@@ -927,14 +960,14 @@ class HPGroupingWorker(QtCore.QThread):
             if (HAS_MATH_CORE and
                     hasattr(bg_math_core, 'calculate_coverage_stats') and
                     len(points_a) + len(points_b) >= 1024):
-                coverage_a, _avg_a = bg_math_core.calculate_coverage_stats(
-                    hp_flat_point_cache[hp_a], hp_flat_point_cache[hp_b], tolerance
+                coverage_a, _avg_a = _cached_coverage_stats(
+                    hp_flat_point_cache[hp_a], ("hp_flat", hp_b), hp_flat_point_cache[hp_b], tolerance
                 )
                 hits_a = int(round(float(coverage_a) * len(points_a)))
                 if hits_a < required_hits:
                     return hits_a
-                coverage_b, _avg_b = bg_math_core.calculate_coverage_stats(
-                    hp_flat_point_cache[hp_b], hp_flat_point_cache[hp_a], tolerance
+                coverage_b, _avg_b = _cached_coverage_stats(
+                    hp_flat_point_cache[hp_b], ("hp_flat", hp_a), hp_flat_point_cache[hp_a], tolerance
                 )
                 hits_b = int(round(float(coverage_b) * len(points_b)))
                 return min(hits_a, hits_b)
@@ -1331,7 +1364,7 @@ class HPGroupingWorker(QtCore.QThread):
                             mat_score_cache[lp_name] = float('inf')
                             return float('inf')
                         try:
-                            score = bg_math_core.calculate_avg_distance(hp_verts, lp_verts)
+                            score = _cached_avg_distance(hp_verts, ("lp_full", lp_name), lp_verts)
                         except Exception:
                             score = float('inf')
                         mat_score_cache[lp_name] = score
@@ -1402,7 +1435,7 @@ class HPGroupingWorker(QtCore.QThread):
                     if cached_score is not None and cached_score != float('inf'):
                         avg_dist = cached_score
                     else:
-                        avg_dist = bg_math_core.calculate_avg_distance(hp_verts, best_lp_verts)
+                        avg_dist = _cached_avg_distance(hp_verts, ("lp_full", best_lp), best_lp_verts)
                     hp_info = self.hp_data[hp_name]
                     best_lp_info = self.lp_data[best_lp]
 
@@ -2038,9 +2071,11 @@ class HPGroupingWorker(QtCore.QThread):
 
                         if floater_hole_boundary_verts and parent_verts:
                             try:
-                                dist = bg_math_core.calculate_min_distance(
+                                parent_sample = _sample_flat_verts(parent_verts, 700)
+                                dist = _cached_min_distance(
                                     _sample_flat_verts(floater_hole_boundary_verts, 500),
-                                    _sample_flat_verts(parent_verts, 700)
+                                    ("hp_s700", parent_name),
+                                    parent_sample
                                 )
                                 dist_mode = "candidate_hole"
                                 floater_distance_tests += 1
@@ -2049,9 +2084,11 @@ class HPGroupingWorker(QtCore.QThread):
 
                         if hole_boundary_verts:
                             try:
-                                parent_hole_dist = bg_math_core.calculate_min_distance(
+                                floater_sample = _sample_flat_verts(floater_verts, 700)
+                                parent_hole_dist = _cached_min_distance(
                                     _sample_flat_verts(hole_boundary_verts, 500),
-                                    _sample_flat_verts(floater_verts, 700)
+                                    ("hp_s700", floater_name),
+                                    floater_sample
                                 )
                                 if parent_hole_dist < dist:
                                     dist = parent_hole_dist
@@ -2062,9 +2099,11 @@ class HPGroupingWorker(QtCore.QThread):
 
                         if dist > self.floater_radius:
                             if parent_verts and hasattr(bg_math_core, 'calculate_min_distance'):
-                                fallback_dist = bg_math_core.calculate_min_distance(
+                                floater_sample = _sample_flat_verts(floater_verts, 700)
+                                fallback_dist = _cached_min_distance(
                                     _sample_flat_verts(parent_verts, 700),
-                                    _sample_flat_verts(floater_verts, 700)
+                                    ("hp_s700", floater_name),
+                                    floater_sample
                                 )
                                 if fallback_dist < dist:
                                     dist = fallback_dist
@@ -2690,7 +2729,7 @@ class HPGroupingWorker(QtCore.QThread):
                 else:
                     hash_buckets.setdefault(h, []).append(i)
 
-            # РћР±СЂР°Р±РѕС‚РєР° РѕР±С‹С‡РЅС‹С… С…СЌС€РµР№
+            # Process standard geometric fingerprint buckets
             for h_key, indices in hash_buckets.items():
                 if h_key in ("__zbrush__", "__empty_non_zb__"):
                     continue

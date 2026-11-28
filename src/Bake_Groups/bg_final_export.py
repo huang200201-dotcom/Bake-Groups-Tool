@@ -180,6 +180,30 @@ class FinalExportProcessor(object):
         return tuple(round(float(channel), 6) for channel in rgb)
 
     @staticmethod
+    def _compress_vertex_ranges(shape, vertex_list):
+        """Compress sorted vertex IDs into Maya slice expressions (vtx[a:b])."""
+        if not vertex_list:
+            return []
+        ordered = sorted(set(int(v) for v in vertex_list))
+        components = []
+        run_start = ordered[0]
+        run_end = ordered[0]
+        for vid in ordered[1:]:
+            if vid == run_end + 1:
+                run_end = vid
+            else:
+                if run_start == run_end:
+                    components.append("{}.vtx[{}]".format(shape, run_start))
+                else:
+                    components.append("{}.vtx[{}:{}]".format(shape, run_start, run_end))
+                run_start = run_end = vid
+        if run_start == run_end:
+            components.append("{}.vtx[{}]".format(shape, run_start))
+        else:
+            components.append("{}.vtx[{}:{}]".format(shape, run_start, run_end))
+        return components
+
+    @staticmethod
     def _assign_independent_island_vertex_colors(meshes):
         """Color every disconnected topology island on temporary HP copies.
 
@@ -283,7 +307,7 @@ class FinalExportProcessor(object):
                         # sequence and caused premature palette repetition.
                         color_index = int(group_id)
                         rgb = FinalExportProcessor._island_color(color_index)
-                        components = ["{}.vtx[{}]".format(shape, vertex_id) for vertex_id in vertex_list]
+                        components = FinalExportProcessor._compress_vertex_ranges(shape, vertex_list)
                         # Match the proven Create Asset > Color HP path:
                         # select the components, then color the current set.
                         cmds.select(components, replace=True)

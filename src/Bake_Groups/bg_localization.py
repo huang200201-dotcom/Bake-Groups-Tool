@@ -50,8 +50,32 @@ _WORKFLOW_TEXTS = {
         'Run Automatic Bake Groups or rename/create matching LP subgroups before Combine Fin.': '最终生成前，请运行“自动划分烘焙组”，或重命名／创建相匹配的低模子组。',
         'No debug log to save yet. Run Automatic Bake Groups first.': '暂无可保存的调试日志。请先运行“自动划分烘焙组”。',
     },
-    'ja': {'Automatic Bake Groups': 'ベイクグループの自動作成'},
-    'ru': {'Automatic Bake Groups': 'Автоматические группы запекания'},
+    'ja': {
+        'Automatic Bake Groups': 'ベイクグループの自動作成',
+        'Automatic Bake Groups: grouping high-poly meshes, then matching low-poly meshes.': 'ベイクグループの自動作成：ハイポリを分類し、その後ローポリを照合します。',
+        'Automatic Bake Groups: matching low-poly meshes.': 'ベイクグループの自動作成：ローポリメッシュを照合しています。',
+        'Automatic Bake Groups complete.': 'ベイクグループの自動作成が完了しました。',
+        'Wait for automatic grouping to finish before switching asset tasks.': 'アセットタスクを切り替える前に、自動グループ化の完了を待ってください。',
+        'No unlocked HP groups are available for low-poly matching.': 'ローポリ照合に使用できるロック解除済みの HP グループがありません。',
+        'Run the check now, or continue automatic grouping without checking?': '今すぐチェックを実行しますか？それともチェックをスキップして自動グループ化を続行しますか？',
+        'No HP subgroups found. Run Automatic Bake Groups first.': 'HP サブグループが見つかりません。先に「ベイクグループの自動作成」を実行してください。',
+        'Combine Fin: no LP subgroups were combined. Run Automatic Bake Groups first or check LP subgroup names.': '最終結合：結合された LP サブグループがありません。先に「ベイクグループの自動作成」を実行するか、LP サブグループ名を確認してください。',
+        'Run Automatic Bake Groups or rename/create matching LP subgroups before Combine Fin.': '最終結合の前に「ベイクグループの自動作成」を実行するか、対応する LP サブグループを作成・名前変更してください。',
+        'No debug log to save yet. Run Automatic Bake Groups first.': '保存するデバッグログがまだありません。先に「ベイクグループの自動作成」を実行してください。',
+    },
+    'ru': {
+        'Automatic Bake Groups': 'Автоматические группы запекания',
+        'Automatic Bake Groups: grouping high-poly meshes, then matching low-poly meshes.': 'Автоматические группы запекания: группировка HP-мешей, затем сопоставление LP-мешей.',
+        'Automatic Bake Groups: matching low-poly meshes.': 'Автоматические группы запекания: сопоставление LP-мешей.',
+        'Automatic Bake Groups complete.': 'Автоматические группы запекания завершены.',
+        'Wait for automatic grouping to finish before switching asset tasks.': 'Дождитесь завершения автоматической группировки перед переключением задачи ассета.',
+        'No unlocked HP groups are available for low-poly matching.': 'Нет разблокированных HP-групп для сопоставления LP-мешей.',
+        'Run the check now, or continue automatic grouping without checking?': 'Выполнить проверку сейчас или продолжить автоматическую группировку без проверки?',
+        'No HP subgroups found. Run Automatic Bake Groups first.': 'HP-подгруппы не найдены. Сначала запустите «Автоматические группы запекания».',
+        'Combine Fin: no LP subgroups were combined. Run Automatic Bake Groups first or check LP subgroup names.': 'Финальное объединение: LP-подгруппы не объединены. Сначала запустите «Автоматические группы запекания» или проверьте имена LP-подгрупп.',
+        'Run Automatic Bake Groups or rename/create matching LP subgroups before Combine Fin.': 'Перед финальным объединением запустите «Автоматические группы запекания» или переименуйте/создайте соответствующие LP-подгруппы.',
+        'No debug log to save yet. Run Automatic Bake Groups first.': 'Нет журнала отладки для сохранения. Сначала запустите «Автоматические группы запекания».',
+    },
 }
 _WORKFLOW_TOOLTIP = {
     'en': 'Group high-poly meshes, then automatically match low-poly meshes in the same asset task. Each completed stage can be undone separately.',
@@ -187,7 +211,7 @@ def available_languages():
             print("Bake Master language list load failed for '{}': {}".format(path, exc))
 
     if not result:
-        result.append({"label": "Russian", "code": "ru", "file": "ru.json"})
+        result.append({"label": "English", "code": "en", "file": "en.json"})
 
     return result
 

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import print_function, division, absolute_import
 
+import array
 import time
 import threading
 import traceback
@@ -73,17 +74,25 @@ class LPMatchingWorker(QtCore.QThread):
 
     @staticmethod
     def _flat_vertex_buffer(vertices):
-        """Return flat XYZ data, preserving already-flat buffers by reference."""
+        """Return a contiguous float64 buffer for zero-copy C++ queries."""
         if not vertices:
             return vertices
-        first = vertices[0]
-        if not isinstance(first, (list, tuple)):
+        from array import array as _array
+        if isinstance(vertices, _array) and vertices.typecode == 'd':
             return vertices
-        flattened = []
-        for point in vertices:
-            if len(point) >= 3:
-                flattened.extend((point[0], point[1], point[2]))
-        return flattened
+        first = vertices[0]
+        if isinstance(first, (list, tuple)):
+            flattened = _array('d')
+            for point in vertices:
+                if len(point) >= 3:
+                    flattened.extend((float(point[0]), float(point[1]), float(point[2])))
+            return flattened
+        if HAS_MATH_CORE:
+            try:
+                return _array('d', vertices)
+            except (TypeError, ValueError):
+                return vertices
+        return vertices
 
     def _prepare_match_data(self):
         """Precompute stable HP records and normalize vertex buffers once per run."""

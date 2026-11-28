@@ -1493,7 +1493,20 @@ class HPAnalysisMixin:
 
                     data["name"] = current_name
 
-                    if cmds.objExists(current_name):
+                    p_min = data.get("min")
+                    p_max = data.get("max")
+                    if p_min and p_max:
+                        bbox = [
+                            float(p_min[0]), float(p_min[1]), float(p_min[2]),
+                            float(p_max[0]), float(p_max[1]), float(p_max[2]),
+                        ]
+                        data["bbox"] = bbox
+                        dx = abs(bbox[3] - bbox[0])
+                        dy = abs(bbox[4] - bbox[1])
+                        dz = abs(bbox[5] - bbox[2])
+                        data["radius"] = math.sqrt((dx/2)**2 + (dy/2)**2 + (dz/2)**2)
+                        data["bbox_vol"] = dx * dy * dz
+                    elif cmds.objExists(current_name):
                         bbox = cmds.xform(current_name, q=True, ws=True, bb=True)
                         data["bbox"] = bbox
                         dx = abs(bbox[3] - bbox[0])
@@ -2364,7 +2377,7 @@ class HPAnalysisMixin:
                     if not cmds.listRelatives(child, shapes=True):
                         try:
                             cmds.delete(cmds.rename(child, "DELETE_ME_" + str(uuid.uuid4())[:8]))
-                        except:
+                        except Exception:
                             pass
 
             for grp_name, meshes in groups.items():
@@ -2627,13 +2640,9 @@ class LPMatchingMixin:
         self.progress_dlg_lp.setMinimumDuration(0)
         self.progress_dlg_lp.setValue(0)
 
-        # LP Matching cache counters/window state.
-        # These must exist before the try/finally below, otherwise Assign LP Meshes
-        # can crash in finally with NameError if an exception happens during caching.
+        # LP Matching cache counters. ApplicationModal progress dialog already
+        # blocks scene edits without risking disabling its own Cancel button.
         current_step = 0
-        maya_main_window = QtWidgets.QApplication.activeWindow()
-        if maya_main_window:
-            maya_main_window.setEnabled(False)
 
 # ---------------------------------------------------------
         # (Main Thread Safe)
@@ -2646,10 +2655,12 @@ class LPMatchingMixin:
                 return []
 
         def collect_scene_edge_stats(mesh_paths, max_edges_per_mesh=2048):
-            """Собирает длины всех рёбер со списка мешей для глобальной статистики."""
+            """Collect sampled edge lengths across scene meshes for virtual vertex spacing."""
             total_length = 0.0
             total_count = 0
             for path in mesh_paths:
+                if self.progress_dlg_lp.wasCanceled():
+                    break
                 try:
                     sel = om.MSelectionList()
                     sel.add(path)
@@ -2886,8 +2897,7 @@ class LPMatchingMixin:
                 self.progress_dlg_lp.repaint()
 
         finally:
-            if maya_main_window:
-                maya_main_window.setEnabled(True)
+            pass
 
         if self.progress_dlg_lp.wasCanceled():
             self._cancel_lp_matching()
@@ -2968,7 +2978,7 @@ class LPMatchingMixin:
                     if not cmds.listRelatives(child, shapes=True):
                         try:
                             cmds.delete(cmds.rename(child, "DELETE_ME_" + str(uuid.uuid4())[:8]))
-                        except:
+                        except Exception:
                             pass
 
             for grp_name, lp_paths in matches.items():
@@ -4531,7 +4541,7 @@ class GroupManagementMixin:
                             cmds.parent(children, world=True)
                     try:
                         cmds.delete(cmds.rename(node, "DELETE_ME_" + str(uuid.uuid4())[:8]))
-                    except:
+                    except Exception:
                         pass
             self.refresh_left_panel()
             if hasattr(self, 'record_user_action'):

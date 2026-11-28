@@ -407,7 +407,7 @@ class BakeSessionModel(object):
             if not info: info = cmds.fileInfo("BakeGroupManagerData_v5", query=True) or []
             if info:
                 try: data = cls._decode_file_info_json(info[0])
-                except: pass
+                except Exception: pass
 
         return cls._normalize_loaded_data(data)
 
@@ -473,7 +473,7 @@ class MeshDataManager(object):
                 "uv_count": uv_count, "uv_shell_count": uv_shell_count,
                 "uv_signature": uv_signature
             }
-        except: return None
+        except Exception: return None
 
     @staticmethod
     def get_bbox_data_gt(dag_path_str):
@@ -615,7 +615,9 @@ class GeoMatcher(object):
                 points = fn_mesh.getPoints(om.MSpace.kWorld)
                 point_indices = range(total_verts)
             else:
-                points = None
+                points = fn_mesh.getPoints(om.MSpace.kWorld) if (
+                    total_verts <= 50000 and target_count * 4 >= total_verts
+                ) else None
                 if target_count == 1:
                     point_indices = [total_verts // 2]
                 else:
@@ -641,12 +643,12 @@ class GeoMatcher(object):
                 sel = om.MSelectionList(); sel.add(path)
                 dag_path = sel.getDagPath(0)
                 try: dag_path.extendToShape()
-                except: continue
+                except Exception: continue
                 if not dag_path.hasFn(om.MFn.kMesh): continue
                 intersector = om.MMeshIntersector()
                 intersector.create(dag_path.node(), dag_path.inclusiveMatrix())
                 intersectors[path] = intersector
-            except: continue
+            except Exception: continue
         return intersectors
 
     @staticmethod
@@ -661,7 +663,7 @@ class GeoMatcher(object):
                     point_info = intersector.getClosestPoint(vtx)
                     dist = vtx.distanceTo(om.MPoint(point_info.point))
                     if dist < min_dist: min_dist = dist; found = True
-                except: continue
+                except Exception: continue
             if not found and hp_mesh_paths:
                 for hp_path in hp_mesh_paths:
                     try:
@@ -671,7 +673,7 @@ class GeoMatcher(object):
                         closest_pt, _ = fnMesh.getClosestPoint(vtx, om.MSpace.kWorld)
                         dist = vtx.distanceTo(closest_pt)
                         if dist < min_dist: min_dist = dist; found = True
-                    except: continue
+                    except Exception: continue
             if found: total_dist += min_dist; count += 1
         return (total_dist / count) if count > 0 else float('inf')
 
@@ -707,8 +709,13 @@ class MayaCore(object):
 
     @staticmethod
     def is_descendant_of(child, parent):
-        if not child or not parent or not cmds.objExists(child) or not cmds.objExists(parent): return False
-        return (cmds.ls(child, long=True) or [None])[0] in (cmds.listRelatives(parent, allDescendents=True, fullPath=True) or [])
+        if not child or not parent or not cmds.objExists(child) or not cmds.objExists(parent):
+            return False
+        child_long = (cmds.ls(child, long=True) or [None])[0]
+        parent_long = (cmds.ls(parent, long=True) or [None])[0]
+        if not child_long or not parent_long:
+            return False
+        return child_long.startswith(parent_long + "|")
 
     @staticmethod
     def get_model_panel():

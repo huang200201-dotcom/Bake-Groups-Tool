@@ -1,0 +1,105 @@
+name: Release Package
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build-native:
+    name: Native Maya ${{ matrix.maya }} (CPython ${{ matrix.python }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - maya: '2022'
+            python: '3.7'
+          - maya: '2023'
+            python: '3.9'
+          - maya: '2024'
+            python: '3.10'
+          - maya: '2025'
+            python: '3.11'
+          - maya: '2027'
+            python: '3.13'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: x64
+      - name: Install pybind11 headers
+        run: python -m pip install pybind11==2.13.6
+      - name: Build native extension
+        shell: pwsh
+        run: |
+          $pybindDir = python -m pybind11 --cmakedir
+          $pyExe = (Get-Command python).Source
+          cmake -S . -B build/rel -A x64 "-Dpybind11_DIR=$pybindDir" "-DPython_EXECUTABLE=$pyExe"
+          cmake --build build/rel --config Release --parallel
+          New-Item -ItemType Directory -Path "build/native/${{ matrix.maya }}" -Force | Out-Null
+          $built = Get-ChildItem build/rel/Release -Filter "bg_math_core*.pyd" | Select-Object -First 1
+          if (-not $built) { throw "Native .pyd output not found" }
+          Copy-Item $built.FullName "build/native/${{ matrix.maya }}/bg_math_core.pyd"
+      - name: Run native math regressions
+        shell: pwsh
+        run: |
+          $env:BG_NATIVE_TEST_BIN = (Resolve-Path "build/native/${{ matrix.maya }}").Path
+          python tests/test_native_math_core.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.maya }}
+          path: build/native/${{ matrix.maya }}/bg_math_core.pyd
+          if-no-files-found: error
+
+  package:
+    name: Assemble and Verify Release ZIP
+    needs: build-native
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          architecture: x64
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: downloaded-natives
+      - name: Stage all six Maya native binaries
+        shell: pwsh
+        run: |
+          foreach ($year in @('2022', '2023', '2024', '2025', '2027')) {
+            New-Item -ItemType Directory -Path "build/native/$year" -Force | Out-Null
+            Copy-Item "downloaded-natives/native-$year/bg_math_core.pyd" "build/native/$year/bg_math_core.pyd"
+          }
+          # Maya 2025 and Maya 2026 share CPython 3.11 x64 ABI.
+          New-Item -ItemType Directory -Path "build/native/2026" -Force | Out-Null
+          Copy-Item "build/native/2025/bg_math_core.pyd" "build/native/2026/bg_math_core.pyd"
+      - name: Run full unit regression suite
+        run: python -m unittest discover -s tests -p "test_*.py" -q
+      - name: Build release ZIP and checksum
+        run: python tools/build-release.py
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-package
+          path: dist/*
+          if-no-files-found: error
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $files = Get-ChildItem dist -File | ForEach-Object { $_.FullName }
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag @files --clobber
+          } else {
+            gh release create $tag @files --title "Bake Master $tag" --generate-notes
+          }

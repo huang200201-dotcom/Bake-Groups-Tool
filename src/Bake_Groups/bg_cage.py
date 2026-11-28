@@ -97,6 +97,77 @@ class CageManager(object):
         return om.MFnMesh(dag)
 
     @staticmethod
+    def _build_surface_probe(node):
+        """Build an accelerated world-space closest-point probe for a high mesh.
+
+        Uses MMeshIntersector in object space (transforming query points by the
+        inverse inclusive matrix and hit points back by the inclusive matrix) so
+        coordinate-space semantics are identical across Maya 2022-2027, with an
+        exact world AABB lower bound and transparent MFnMesh fallback.
+        """
+        selection = om.MSelectionList()
+        selection.add(node)
+        dag = selection.getDagPath(0)
+        dag.extendToShape()
+        mesh_fn = om.MFnMesh(dag)
+        world_matrix = dag.inclusiveMatrix()
+        inv_matrix = world_matrix.inverse()
+
+        bbox = om.MFnDagNode(dag).boundingBox
+        bbox.transformUsing(world_matrix)
+        bmin = (float(bbox.min.x), float(bbox.min.y), float(bbox.min.z))
+        bmax = (float(bbox.max.x), float(bbox.max.y), float(bbox.max.z))
+
+        intersector = None
+        try:
+            candidate = om.MMeshIntersector()
+            candidate.create(dag.node())
+            intersector = candidate
+        except Exception:
+            intersector = None
+
+        return {
+            "fn": mesh_fn,
+            "intersector": intersector,
+            "world_matrix": world_matrix,
+            "inv_matrix": inv_matrix,
+            "bmin": bmin,
+            "bmax": bmax,
+        }
+
+    @staticmethod
+    def _probe_aabb_distance_sq(probe, point):
+        bmin = probe["bmin"]
+        bmax = probe["bmax"]
+        dx = 0.0
+        if point.x < bmin[0]:
+            dx = bmin[0] - point.x
+        elif point.x > bmax[0]:
+            dx = point.x - bmax[0]
+        dy = 0.0
+        if point.y < bmin[1]:
+            dy = bmin[1] - point.y
+        elif point.y > bmax[1]:
+            dy = point.y - bmax[1]
+        dz = 0.0
+        if point.z < bmin[2]:
+            dz = bmin[2] - point.z
+        elif point.z > bmax[2]:
+            dz = point.z - bmax[2]
+        return dx * dx + dy * dy + dz * dz
+
+    @staticmethod
+    def _probe_closest_world(probe, point):
+        intersector = probe["intersector"]
+        mesh_fn = probe["fn"]
+        if intersector is not None:
+            local_point = point * probe["inv_matrix"]
+            hit = intersector.getClosestPoint(local_point)
+            closest = om.MPoint(hit.point) * probe["world_matrix"]
+            return closest, hit.face
+        return mesh_fn.getClosestPoint(point, om.MSpace.kWorld)
+
+    @staticmethod
     def _ensure_string_attr(node, name, value):
         if not cmds.attributeQuery(name, node=node, exists=True):
             cmds.addAttr(node, longName=name, dataType="string")
@@ -196,12 +267,12 @@ class CageManager(object):
         diagonal = max(CageManager._bbox_diag(source_low), 0.0001)
         inflate = diagonal * settings["inflate_pct"] / 100.0
         gap = diagonal * settings["gap_pct"] / 100.0
-        high_functions = []
+        high_probes = []
         if settings["fit_to_high"]:
             for high in high_nodes or []:
                 if CageManager._valid_mesh(high):
                     try:
-                        high_functions.append(CageManager._mesh_function(high))
+                        high_probes.append(CageManager._build_surface_probe(high))
                     except Exception:
                         pass
 
@@ -216,19 +287,26 @@ class CageManager(object):
                 source.y + normal.y * inflate,
                 source.z + normal.z * inflate,
             )
-            if high_functions:
+            if high_probes:
                 best = None
-                for high_fn in high_functions:
+                best_dist_sq = float("inf")
+                for probe in high_probes:
+                    if CageManager._probe_aabb_distance_sq(probe, point) >= best_dist_sq:
+                        continue
                     try:
-                        closest, face_id = high_fn.getClosestPoint(point, om.MSpace.kWorld)
-                        distance = point.distanceTo(closest)
-                        if best is None or distance < best[0]:
-                            high_normal = high_fn.getPolygonNormal(face_id, om.MSpace.kWorld)
-                            best = (distance, closest, high_normal)
+                        closest, face_id = CageManager._probe_closest_world(probe, point)
+                        dx = point.x - closest.x
+                        dy = point.y - closest.y
+                        dz = point.z - closest.z
+                        dist_sq = dx * dx + dy * dy + dz * dz
+                        if best is None or dist_sq < best_dist_sq:
+                            best_dist_sq = dist_sq
+                            high_normal = probe["fn"].getPolygonNormal(face_id, om.MSpace.kWorld)
+                            best = (dist_sq, closest, high_normal)
                     except Exception:
                         continue
                 if best is not None:
-                    _distance, closest, high_normal = best
+                    _dist_sq, closest, high_normal = best
                     signed = (
                         high_normal.x * (point.x - closest.x) +
                         high_normal.y * (point.y - closest.y) +
@@ -408,13 +486,19 @@ class CageManager(object):
         """
         cage_fn = CageManager._mesh_function(cage)
         points = cage_fn.getPoints(om.MSpace.kWorld)
-        probes = [CageManager._mesh_function(node) for node in high_nodes or []
+        probes = [CageManager._build_surface_probe(node) for node in high_nodes or []
                   if CageManager._valid_mesh(node)]
         inside = set()
         for index, point in enumerate(points):
             for probe in probes:
-                closest, face_id = probe.getClosestPoint(point, om.MSpace.kWorld)
-                normal = probe.getPolygonNormal(face_id, om.MSpace.kWorld)
+                bmin = probe["bmin"]
+                bmax = probe["bmax"]
+                if (point.x < bmin[0] or point.x > bmax[0] or
+                        point.y < bmin[1] or point.y > bmax[1] or
+                        point.z < bmin[2] or point.z > bmax[2]):
+                    continue
+                closest, face_id = CageManager._probe_closest_world(probe, point)
+                normal = probe["fn"].getPolygonNormal(face_id, om.MSpace.kWorld)
                 if ((point.x - closest.x) * normal.x +
                         (point.y - closest.y) * normal.y +
                         (point.z - closest.z) * normal.z) < -1e-7:
