@@ -139,7 +139,9 @@ class LPMatchingWorker(QtCore.QThread):
             prepared_groups.append((
                 group_name,
                 tuple(records),
-                "zbrush" in str(group_name).lower()
+                ("zbrush" in str(group_name).lower()) or (
+                    bool(records) and all(r["data"].get("is_zbrush", False) for r in records)
+                )
             ))
 
         self._prepared_groups = tuple(prepared_groups)

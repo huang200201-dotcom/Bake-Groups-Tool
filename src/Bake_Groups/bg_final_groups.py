@@ -12,6 +12,19 @@ def subgroup_name(node, kind):
     return short[:match.start()] + match.group(1) if match else short
 
 
+def final_prefix(base, name):
+    """Build export prefix without duplicating an asset base already in the subgroup name."""
+    clean_base = str(base or '').replace('.', '_')
+    clean_name = str(name or '').replace('.', '_')
+    if not clean_base:
+        return clean_name
+    if not clean_name or clean_name == clean_base:
+        return clean_base
+    if clean_name.startswith(clean_base + '_'):
+        return clean_name
+    return clean_base + '_' + clean_name
+
+
 def final_role(node):
     """Read the terminal export role; role words inside group names are literal."""
     match = re.search(r'_(high|low)(?:\d+|_\d+)?(?:_mat\d+)?$',
@@ -83,7 +96,7 @@ def discover(base, hp_main, lp_main, keep_structure=False):
                 groups.setdefault(match.group(1), {'hp': None, 'lp': None})
     flat_highs = mesh_transforms(hp_main) if groups and not any(g['hp'] for g in groups.values()) else []
     for name, group in groups.items():
-        prefix = group.setdefault('prefix', base + '_' + name)
+        prefix = group.setdefault('prefix', final_prefix(base, name))
         highs = mesh_transforms(group['hp']) if group['hp'] else flat_highs
         group['hp_nodes'] = [node for node in highs if is_final_name(node, prefix, 'high')]
         group['lp_nodes'] = [node for node in lows if is_final_name(node, prefix, 'low')]

@@ -297,7 +297,8 @@ class OpenUIRegression(unittest.TestCase):
     def test_shared_group_final_view_and_cage_work_without_manual_workspace(self):
         pair, hp, lp = self.make_pair('Asset')
         self.ui.active_root_id = pair['id']
-        self.ui.cb_keep_hp_structure.setChecked(False)
+        if hasattr(self.ui, 'cb_keep_hp_structure'):
+            self.ui.cb_keep_hp_structure.setChecked(False)
         self.ui.refresh_left_panel()
         raw = []
         for root in (hp, lp):

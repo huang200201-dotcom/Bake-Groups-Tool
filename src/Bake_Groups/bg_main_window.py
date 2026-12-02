@@ -418,62 +418,6 @@ class BakeManagerUI(MayaQWidgetDockableMixin, QtWidgets.QMainWindow, _Cooperativ
         create_layout.setColumnStretch(0, 1)
         create_layout.setColumnStretch(1, 1)
         source_layout.addLayout(create_layout)
-
-        tool_header = QtWidgets.QLabel("Preparation Tools")
-        tool_header.setObjectName("MinorHeading")
-        source_layout.addWidget(tool_header)
-
-        tool_layout = QtWidgets.QVBoxLayout()
-        tool_layout.setSpacing(6)
-        self.cb_color_subgroups = QtWidgets.QCheckBox("Color HP")
-        self.cb_color_subgroups.setChecked(False)
-        self.cb_color_subgroups.toggled.connect(self.on_color_by_subgroups_toggled)
-        self.cb_keep_hp_structure = QtWidgets.QCheckBox("Keep HP")
-        self.cb_keep_hp_structure.setChecked(False)
-        self.cb_keep_hp_structure.toggled.connect(self.on_keep_hp_structure_toggled)
-
-        self.btn_combine_mesh = QtWidgets.QPushButton("Combine")
-        self.btn_combine_mesh.clicked.connect(lambda checked=False: self.run_undoable_bg_action("Combine", self.tool_combine))
-        self.btn_separate_mesh = QtWidgets.QPushButton("Separate")
-        self.btn_separate_mesh.clicked.connect(lambda checked=False: self.run_undoable_bg_action("Separate", self.tool_separate))
-        self.btn_find_zbrush = QtWidgets.QPushButton("Find ZBrush")
-        self.btn_find_zbrush.clicked.connect(self.find_zbrush_meshes)
-        self.btn_find_zbrush.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
-        self.btn_find_zbrush.customContextMenuRequested.connect(self.show_find_zbrush_context_menu)
-
-        self.btn_check_before_analyze = QtWidgets.QPushButton("Check Before Analyze")
-        self.btn_check_before_analyze.clicked.connect(lambda checked=False: self.run_undoable_bg_action("Check", self.run_pre_analysis_checks))
-
-        prep_buttons = (
-            self.btn_combine_mesh,
-            self.btn_separate_mesh,
-            self.btn_find_zbrush,
-            self.btn_check_before_analyze,
-        )
-        for button in prep_buttons:
-            button.setProperty("role", "secondary")
-            button.setMinimumHeight(34)
-            button.setMinimumWidth(104)
-            button.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
-
-        tool_buttons = QtWidgets.QGridLayout()
-        tool_buttons.setHorizontalSpacing(6)
-        tool_buttons.setVerticalSpacing(6)
-        tool_buttons.addWidget(self.btn_combine_mesh, 0, 0)
-        tool_buttons.addWidget(self.btn_separate_mesh, 0, 1)
-        tool_buttons.addWidget(self.btn_find_zbrush, 1, 0)
-        tool_buttons.addWidget(self.btn_check_before_analyze, 1, 1)
-        tool_buttons.setColumnStretch(0, 1)
-        tool_buttons.setColumnStretch(1, 1)
-        tool_layout.addLayout(tool_buttons)
-
-        tool_checks = QtWidgets.QHBoxLayout()
-        tool_checks.setSpacing(12)
-        tool_checks.addWidget(self.cb_color_subgroups)
-        tool_checks.addWidget(self.cb_keep_hp_structure)
-        tool_checks.addStretch(1)
-        tool_layout.addLayout(tool_checks)
-        source_layout.addLayout(tool_layout)
         left_layout.addWidget(self.source_section)
 
         # ---- Step 2: automatic grouping ----
@@ -589,18 +533,6 @@ class BakeManagerUI(MayaQWidgetDockableMixin, QtWidgets.QMainWindow, _Cooperativ
         action_layout = QtWidgets.QGridLayout()
         action_layout.setHorizontalSpacing(8)
         action_layout.setVerticalSpacing(6)
-        self.btn_fs = QtWidgets.QPushButton("Find Sim")
-        self.btn_fs.setMinimumHeight(36)
-        self.btn_fs.setProperty("role", "secondary")
-        self.btn_fs.clicked.connect(self.find_similar_meshes_ui)
-        self.btn_fs.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
-        self.btn_fs.customContextMenuRequested.connect(self.toggle_find_sim_mode)
-        self.find_sim_mode = "SIM"
-
-        self.btn_add = QtWidgets.QPushButton("Add to Act")
-        self.btn_add.setMinimumHeight(36)
-        self.btn_add.setProperty("role", "quiet")
-        self.btn_add.clicked.connect(lambda checked=False: self.run_undoable_bg_action("Add to Selected Group", self.add_to_selected_subgroup_ui))
 
         self.btn_combine_bake = QtWidgets.QPushButton("Combine Fin")
         self.btn_combine_bake.setMinimumHeight(36)
@@ -626,9 +558,7 @@ class BakeManagerUI(MayaQWidgetDockableMixin, QtWidgets.QMainWindow, _Cooperativ
         self.btn_process_final.clicked.connect(self.export_final_group_ui)
         self.btn_process_final.setVisible(False)
 
-        action_layout.addWidget(self.btn_fs, 0, 0)
         action_layout.addWidget(self.btn_preview, 0, 0)
-        action_layout.addWidget(self.btn_add, 0, 1)
         action_layout.addWidget(self.btn_process_final, 0, 1)
         action_layout.addWidget(self.btn_combine_bake, 1, 0)
         action_layout.addWidget(self.btn_toggle_view, 1, 1)
@@ -2617,7 +2547,7 @@ class BakeManagerUI(MayaQWidgetDockableMixin, QtWidgets.QMainWindow, _Cooperativ
                     if not cmds.objExists(child) or cmds.listRelatives(child, shapes=True, type='mesh', noIntermediate=True):
                         continue
                     short_name = child.split('|')[-1]
-                    if not self.cb_keep_hp_structure.isChecked():
+                    if not self._keep_hp_structure_enabled():
                         attr = "{}.{}".format(child, bg_core.BakeConfig.ATTR_BAKE_GROUP)
                         if cmds.objExists(attr):
                             group_type = cmds.getAttr(attr)
@@ -3146,7 +3076,7 @@ class BakeManagerUI(MayaQWidgetDockableMixin, QtWidgets.QMainWindow, _Cooperativ
             return
 
         groups = bg_final_groups.source_groups(
-            hp_main, lp_main, self.cb_keep_hp_structure.isChecked())
+            hp_main, lp_main, self._keep_hp_structure_enabled())
 
         locked_list = pair.get('locked', [])
         sorted_group_names = sorted(groups.keys())

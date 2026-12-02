@@ -702,7 +702,7 @@ class FinalExportProcessor(object):
     @staticmethod
     def combine_all_subgroups(base_name, hp_main, lp_main, parent_window=None):
         """Build final LP geometry hidden in its chapter, preserving source display."""
-        from bg_final_groups import subgroup_name
+        from bg_final_groups import final_prefix, subgroup_name
 
         if not hp_main or not lp_main:
             cmds.warning("Bake Master: HP or LP root objects not found.")
@@ -736,10 +736,11 @@ class FinalExportProcessor(object):
 
                 for sg in hp_subgroups:
                     sg_name = subgroup_name(sg, 'HP').replace(".", "_")
+                    hp_prefix = final_prefix(base_name, sg_name)
                     transforms = FinalExportProcessor.get_valid_mesh_transforms(sg)
 
                     for i, tr in enumerate(transforms):
-                        new_name = "{}_{}_high_{:03d}".format(base_name, sg_name, i + 1).replace(".", "_")
+                        new_name = "{}_high_{:03d}".format(hp_prefix, i + 1).replace(".", "_")
                         cmds.rename(tr, new_name)
                         hp_count += 1
 
@@ -874,7 +875,8 @@ class FinalExportProcessor(object):
 
                 for sg in lp_subgroups:
                     sg_name = _clean_lp_group_name(sg)
-                    final_lp_name = "{}_{}_low".format(base_name, sg_name).replace(".", "_")
+                    lp_prefix = final_prefix(base_name, sg_name)
+                    final_lp_name = "{}_low".format(lp_prefix).replace(".", "_")
 
                     # Ищем старые финалки уже в новой папке главы
                     meshes = cmds.listRelatives(sg, allDescendents=True, type='mesh', fullPath=True) or []

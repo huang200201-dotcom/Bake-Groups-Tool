@@ -255,6 +255,71 @@ class HelperOptimizationTests(unittest.TestCase):
                     bare.append(f"{path.name}:{node.lineno}")
         self.assertEqual(bare, [], f"Bare except clauses found: {bare}")
 
+    def test_asset_based_subgroup_renaming_and_final_prefix_no_duplication(self):
+        tree = ast.parse((RUNTIME / "bg_mixins.py").read_text(encoding="utf-8-sig"))
+        cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "HPAnalysisMixin")
+        methods = [
+            node for node in cls.body
+            if isinstance(node, ast.FunctionDef)
+            and node.name in ("_asset_subgroup_base", "_rename_groups_by_asset_base")
+        ]
+        harness = ast.ClassDef(
+            name="NamingHarness",
+            bases=[ast.Name(id="object", ctx=ast.Load())],
+            keywords=[],
+            body=methods,
+            decorator_list=[],
+        )
+        ns = {"re": re}
+        exec(compile(_make_ast_module([harness]), "bg_mixins.py", "exec"), ns)
+        H = ns["NamingHarness"]
+
+        raw_groups = {
+            "Bolts_008": [{"name": "hp1"}],
+            "ZBrush_Medium_001": [{"name": "hp2"}],
+            "Wires_002": [{"name": "hp3"}],
+        }
+        renamed = H._rename_groups_by_asset_base(
+            {"base": "Weapon"}, raw_groups, locked_subgroups=["Weapon_002"]
+        )
+        self.assertEqual(list(renamed.keys()), ["Weapon_001", "Weapon_003", "Weapon_004"])
+        self.assertEqual(renamed["Weapon_001"], [{"name": "hp1"}])
+        self.assertEqual(renamed["Weapon_003"], [{"name": "hp3"}])
+        self.assertEqual(renamed["Weapon_004"], [{"name": "hp2"}])
+
+        # Verify final_prefix does not duplicate asset base in final export names.
+        fg_tree = ast.parse((RUNTIME / "bg_final_groups.py").read_text(encoding="utf-8-sig"))
+        fp_node = next(
+            node for node in fg_tree.body
+            if isinstance(node, ast.FunctionDef) and node.name == "final_prefix"
+        )
+        fg_ns = {}
+        exec(compile(_make_ast_module([fp_node]), "bg_final_groups.py", "exec"), fg_ns)
+        final_prefix = fg_ns["final_prefix"]
+        self.assertEqual(final_prefix("Weapon", "Weapon_001"), "Weapon_001")
+        self.assertEqual(final_prefix("Asset", "panel_high_detail"), "Asset_panel_high_detail")
+        self.assertEqual(final_prefix("Asset", "Asset"), "Asset")
+
+    def test_removed_ui_sections_are_not_built_in_init_ui(self):
+        source = (RUNTIME / "bg_main_window.py").read_text(encoding="utf-8-sig")
+        tree = ast.parse(source)
+        cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "BakeManagerUI")
+        init_ui = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == "init_ui")
+        lines = source.splitlines()
+        init_src = "\n".join(lines[init_ui.lineno - 1:init_ui.end_lineno])
+        for removed in (
+            "Preparation Tools",
+            "btn_combine_mesh",
+            "btn_separate_mesh",
+            "btn_find_zbrush",
+            "btn_check_before_analyze",
+            "cb_color_subgroups",
+            "cb_keep_hp_structure",
+            "btn_fs",
+            "btn_add",
+        ):
+            self.assertNotIn(removed, init_src, f"Removed UI control still in init_ui: {removed}")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

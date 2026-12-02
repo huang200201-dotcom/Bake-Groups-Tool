@@ -1382,7 +1382,7 @@ class HPAnalysisMixin:
         locked_subgroups = pair.get('locked', [])
 
         # If keeping HP structure, just use existing subgroups
-        if self.cb_keep_hp_structure.isChecked():
+        if self._keep_hp_structure_enabled():
             with bg_core.undo_chunk(hp_structure_undo_name):
                 self.hp_data_cache.clear()
                 groups_found = False
@@ -2362,6 +2362,7 @@ class HPAnalysisMixin:
             for msg in logs:
                 self.log(msg, "orange")
         locked_subgroups = pair.get('locked', [])
+        groups = self._rename_groups_by_asset_base(pair, groups, locked_subgroups)
 
         # Saved custom constraints are applied inside HPGroupingWorker before
         # size categorization and spatial packing. Creating extra subgroups
@@ -2413,6 +2414,33 @@ class HPAnalysisMixin:
                 "groups={} | mode={}".format(len(groups), getattr(worker, 'grouping_mode', 'unknown'))
             )
         return True
+
+    @staticmethod
+    def _asset_subgroup_base(pair):
+        raw_base = str((pair or {}).get('base') or '').strip()
+        clean_base = re.sub(r'[^0-9A-Za-z_]+', '_', raw_base).strip('_')
+        if not clean_base:
+            return "Group"
+        if clean_base[0].isdigit():
+            return "G_" + clean_base
+        return clean_base
+
+    @classmethod
+    def _rename_groups_by_asset_base(cls, pair, groups, locked_subgroups=None):
+        """Rename auto-generated groups to '<asset_base>_001', '<asset_base>_002', ..."""
+        base_prefix = cls._asset_subgroup_base(pair)
+        reserved = set(str(name) for name in (locked_subgroups or []) if name)
+        renamed = {}
+        index = 1
+        for orig_name in sorted((groups or {}).keys(), key=str):
+            meshes = groups[orig_name]
+            while True:
+                candidate = "{}_{:03d}".format(base_prefix, index)
+                index += 1
+                if candidate not in reserved and candidate not in renamed:
+                    break
+            renamed[candidate] = meshes
+        return renamed
 
 
 # ============================================================================
@@ -3018,8 +3046,12 @@ class LPMatchingMixin:
 class FinalViewMixin:
     """Methods for final group view, smooth preview, and final mesh management."""
 
+    def _keep_hp_structure_enabled(self):
+        cb = getattr(self, 'cb_keep_hp_structure', None)
+        return bool(cb is not None and cb.isChecked())
+
     def _final_keep_structure(self):
-        return bool(hasattr(self, 'cb_keep_hp_structure') and self.cb_keep_hp_structure.isChecked())
+        return self._keep_hp_structure_enabled()
 
     def toggle_preview_smoothing(self):
         self.is_preview_active = not getattr(self, 'is_preview_active', False)
@@ -3197,7 +3229,7 @@ class FinalViewMixin:
     def _sync_final_view_ui(self):
         """Synchronize controls from view flags without touching the Maya scene."""
         is_final = bool(getattr(self, 'is_final_view', False))
-        for attr_name in ('btn_fs', 'btn_add', 'btn_combine_bake'):
+        for attr_name in ('btn_combine_bake',):
             button = getattr(self, attr_name, None)
             if button is not None:
                 button.setVisible(not is_final)
@@ -3675,7 +3707,7 @@ class FinalViewMixin:
 
         base_name = pair.get('base', '')
         self._sync_final_low_visibility_ui(base_name)
-        keep_structure = self.cb_keep_hp_structure.isChecked() if hasattr(self, 'cb_keep_hp_structure') else True
+        keep_structure = self._keep_hp_structure_enabled()
         groups = bg_final_groups.discover(base_name, hp_main, lp_main, keep_structure)
         subgroup_names = set(groups)
         self.final_selected_names = set()
@@ -4353,10 +4385,12 @@ class GroupManagementMixin:
             suffix = self.input_suffix.text().strip().replace(".", "_")
 
             if not suffix:
+                base_prefix = self._asset_subgroup_base(pair)
                 idx = 1
                 while True:
-                    if not cmds.objExists("Group_{:02d}{}".format(idx, bg_core.BakeConfig.SUFFIX_HP)):
-                        suffix = "Group_{:02d}".format(idx)
+                    candidate = "{}_{:03d}".format(base_prefix, idx)
+                    if not cmds.objExists("{}{}".format(candidate, bg_core.BakeConfig.SUFFIX_HP)):
+                        suffix = candidate
                         break
                     idx += 1
 
@@ -6348,20 +6382,21 @@ class SceneInteractionMixin:
             self.picked_hp, self.picked_lp = None, None
             self.le_picked_hp.clear()
             self.le_picked_lp.clear()
-            if not self.cb_keep_hp_structure.isChecked():
+            keep_hp = self._keep_hp_structure_enabled()
+            if not keep_hp:
                 self._skip_color_update_once = True
             self.activate_root(np)
             self.refresh_right_panel()
 
-            self.prepare_meshes(hp_node, flatten=not self.cb_keep_hp_structure.isChecked())
+            self.prepare_meshes(hp_node, flatten=not keep_hp)
             self.prepare_meshes(lp_node, flatten=True)
             self.refresh_left_panel()
-            if self.cb_keep_hp_structure.isChecked() and hasattr(self, 'refresh_subgroup_color_preview'):
+            if keep_hp and hasattr(self, 'refresh_subgroup_color_preview'):
                 self.refresh_subgroup_color_preview(reset_indices=True)
             if hasattr(self, 'record_user_action'):
                 self.record_user_action(
                     "Create Pair",
-                    "base={} | keep_hp={}".format(f_base, bool(self.cb_keep_hp_structure.isChecked()))
+                    "base={} | keep_hp={}".format(f_base, keep_hp)
                 )
 
     def prepare_meshes(self, root_node, flatten=True, undo_name="PrepareMeshes", protected_groups=None):

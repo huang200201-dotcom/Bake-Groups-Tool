@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.5 — 2026-12-02
+
+- Simplified automatic and default subgroup naming to `<AssetTaskName>_001`, `<AssetTaskName>_002`, ... instead of category names like `Bolts_008` / `Wires_001` / `ZBrush_Medium_001`, while preventing duplicate asset prefixes in final export names (`<AssetTaskName>_001_high_001` / `<AssetTaskName>_001_low`).
+- Removed the unused "Preparation Tools" section (Combine, Separate, Find ZBrush, Check Before Analyze, Color HP, Keep HP) from the Create Asset Task panel.
+- Removed the "Find Sim" and "Add to Act" action buttons from the Review Bake Master panel.
+
 ## 1.0.4 — 2026-11-28
 
 - Fixed a Windows file-locking bug where the drag-and-drop installer's shelf button kept `launcher.py` open during `exec()`, causing staged updates that modified `launcher.py` to roll back on Maya restart.
