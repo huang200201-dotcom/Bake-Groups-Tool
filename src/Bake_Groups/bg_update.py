@@ -23,8 +23,10 @@ from urllib import error, parse, request
 
 REPOSITORY = 'huang200201-dotcom/Bake-Groups-Tool'
 API_URL = 'https://api.github.com/repos/' + REPOSITORY + '/releases/latest'
-NETWORK_TIMEOUT = 15
+NETWORK_TIMEOUT = 30
 DOWNLOAD_DEADLINE = 180
+DOWNLOAD_ATTEMPTS = 3
+DOWNLOAD_RETRY_DELAY = 1.0
 MAX_ARCHIVE = 64 * 1024 * 1024
 MAX_EXPANDED = 256 * 1024 * 1024
 MAX_FILE = 32 * 1024 * 1024
@@ -93,6 +95,16 @@ class _SafeRedirect(request.HTTPRedirectHandler):
         return super(_SafeRedirect, self).redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def _sleep_cancelable(seconds, cancelled=None):
+    end = time.monotonic() + max(0.0, float(seconds))
+    while True:
+        _cancel(cancelled)
+        remaining = end - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(0.1, remaining))
+
+
 def _download(url, destination=None, limit=MAX_ARCHIVE, cancelled=None):
     _trusted_url(url)
     _cancel(cancelled)
@@ -100,40 +112,61 @@ def _download(url, destination=None, limit=MAX_ARCHIVE, cancelled=None):
     opener = request.build_opener(_SafeRedirect())
     req = request.Request(url, headers={'User-Agent': 'Bake-Master-Open-Updater',
                                         'Accept': 'application/vnd.github+json' if url == API_URL else '*/*'})
-    chunks, total = [], 0
-    try:
-        with opener.open(req, timeout=NETWORK_TIMEOUT) as response:
-            _trusted_url(response.geturl())
-            length = response.headers.get('Content-Length')
-            if length is not None and int(length) > limit:
-                raise UpdateError('Update download exceeds its size limit')
-            stream = open(destination, 'wb') if destination else None
-            try:
-                while True:
-                    _cancel(cancelled)
-                    if time.monotonic() > deadline:
-                        raise UpdateError('Update download timed out')
-                    block = response.read(128 * 1024)
-                    if not block:
-                        break
-                    total += len(block)
-                    if total > limit:
-                        raise UpdateError('Update download exceeds its size limit')
-                    if stream is None:
-                        chunks.append(block)
-                    else:
-                        stream.write(block)
-            finally:
-                if stream is not None:
-                    stream.close()
-    except error.HTTPError:
-        raise
-    except UpdateError:
-        raise
-    except Exception as exc:
-        raise UpdateError('Update download failed: ' + type(exc).__name__)
-    _cancel(cancelled)
-    return b''.join(chunks) if destination is None else total
+    attempts = max(1, int(DOWNLOAD_ATTEMPTS))
+    for attempt in range(1, attempts + 1):
+        _cancel(cancelled)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise UpdateError('Update download timed out')
+        chunks, total = [], 0
+        try:
+            with opener.open(req, timeout=min(NETWORK_TIMEOUT, max(1.0, remaining))) as response:
+                _trusted_url(response.geturl())
+                length = response.headers.get('Content-Length')
+                if length is not None and int(length) > limit:
+                    raise UpdateError('Update download exceeds its size limit')
+                stream = open(destination, 'wb') if destination else None
+                try:
+                    while True:
+                        _cancel(cancelled)
+                        if time.monotonic() > deadline:
+                            raise UpdateError('Update download timed out')
+                        block = response.read(128 * 1024)
+                        if not block:
+                            break
+                        total += len(block)
+                        if total > limit:
+                            raise UpdateError('Update download exceeds its size limit')
+                        if stream is None:
+                            chunks.append(block)
+                        else:
+                            stream.write(block)
+                finally:
+                    if stream is not None:
+                        stream.close()
+            _cancel(cancelled)
+            return b''.join(chunks) if destination is None else total
+        except error.HTTPError as exc:
+            if destination and os.path.exists(destination):
+                with contextlib.suppress(OSError):
+                    os.remove(destination)
+            if exc.code >= 500 and attempt < attempts and time.monotonic() < deadline:
+                _sleep_cancelable(min(DOWNLOAD_RETRY_DELAY * attempt, max(0.0, deadline - time.monotonic())), cancelled)
+                continue
+            raise
+        except UpdateError:
+            if destination and os.path.exists(destination):
+                with contextlib.suppress(OSError):
+                    os.remove(destination)
+            raise
+        except Exception as exc:
+            if destination and os.path.exists(destination):
+                with contextlib.suppress(OSError):
+                    os.remove(destination)
+            if attempt < attempts and time.monotonic() < deadline:
+                _sleep_cancelable(min(DOWNLOAD_RETRY_DELAY * attempt, max(0.0, deadline - time.monotonic())), cancelled)
+                continue
+            raise UpdateError('Update download failed: ' + type(exc).__name__)
 
 
 def _release(data):

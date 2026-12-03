@@ -263,9 +263,8 @@ class HPAnalysisMixin:
                 getattr(self, 'hp_worker', None) is not None or getattr(self, 'lp_worker', None) is not None):
             enabled = False
         for attr_name in (
-                'btn_run_hp', 'btn_run_lp', 'btn_check_before_analyze',
-                'btn_load_session',
-                'btn_combine_mesh', 'btn_separate_mesh', 'btn_find_zbrush'):
+                'btn_run_hp', 'btn_run_lp',
+                'btn_load_session'):
             widget = getattr(self, attr_name, None)
             if widget is None:
                 continue
@@ -1328,30 +1327,6 @@ class HPAnalysisMixin:
 
         if not self.validate_frozen_transforms([hp_main], [hp_main], bg_l10n.text("Automatic Bake Groups")):
             return
-
-        # Duplicate/ZBrush/combined-mesh checks moved to the standalone "Check"
-        # button (run_pre_analysis_checks) so Analyze HP is not slowed down by
-        # them on every run. If this chapter hasn't been checked yet this
-        # session, offer to run it now instead of silently skipping it.
-        if not self._chapter_is_pre_checked(pair['id']):
-            box = QtWidgets.QMessageBox(self)
-            box.setWindowTitle(bg_l10n.text("Structure Not Checked"))
-            box.setIcon(QtWidgets.QMessageBox.Question)
-            box.setText(bg_l10n.text("Duplicate, ZBrush and combined-mesh checks have not been run for this chapter yet."))
-            box.setInformativeText(bg_l10n.text("Run the check now, or continue automatic grouping without checking?"))
-            check_btn = box.addButton(bg_l10n.text("Check Now"), QtWidgets.QMessageBox.AcceptRole)
-            continue_btn = box.addButton(bg_l10n.text("Continue"), QtWidgets.QMessageBox.ActionRole)
-            box.addButton(QtWidgets.QMessageBox.Cancel)
-            bg_l10n.localize_widget_tree(box)
-            box.setDefaultButton(check_btn)
-            box.exec_()
-
-            clicked = box.clickedButton()
-            if clicked == check_btn:
-                if not self.run_pre_analysis_checks():
-                    return
-            elif clicked != continue_btn:
-                return
 
         if context and not self._auto_grouping_pair(_workflow_token):
             return False

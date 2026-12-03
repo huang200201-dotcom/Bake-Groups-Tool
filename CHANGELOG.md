@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.6 — 2026-12-03
+
+- Removed the "Structure Not Checked" pre-analysis confirmation prompt when running automatic bake grouping (`run_hp_analysis`).
+- Increased updater socket timeout to 30 seconds and added automatic cancelable retries (up to 3 attempts) for transient network/timeout errors in `bg_update.py`.
+
 ## 1.0.5 — 2026-12-02
 
 - Simplified automatic and default subgroup naming to `<AssetTaskName>_001`, `<AssetTaskName>_002`, ... instead of category names like `Bolts_008` / `Wires_001` / `ZBrush_Medium_001`, while preventing duplicate asset prefixes in final export names (`<AssetTaskName>_001_high_001` / `<AssetTaskName>_001_low`).

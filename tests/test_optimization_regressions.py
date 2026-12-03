@@ -320,6 +320,43 @@ class HelperOptimizationTests(unittest.TestCase):
         ):
             self.assertNotIn(removed, init_src, f"Removed UI control still in init_ui: {removed}")
 
+    def test_run_hp_analysis_does_not_prompt_pre_analysis_check(self):
+        source = (RUNTIME / "bg_mixins.py").read_text(encoding="utf-8-sig")
+        tree = ast.parse(source)
+        cls = next(node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "HPAnalysisMixin")
+        fn = next(node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name == "run_hp_analysis")
+        lines = source.splitlines()
+        fn_src = "\n".join(lines[fn.lineno - 1:fn.end_lineno])
+        for token in (
+            "Structure Not Checked",
+            "run_pre_analysis_checks",
+            "_chapter_is_pre_checked",
+            "Check Now",
+        ):
+            self.assertNotIn(token, fn_src, f"Pre-analysis check prompt still present in run_hp_analysis: {token}")
+
+    def test_updater_download_retries_transient_timeout(self):
+        from unittest import mock
+
+        spec = importlib.util.spec_from_file_location("bg_update_retry_test", RUNTIME / "bg_update.py")
+        updater = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(updater)
+
+        ok_response = mock.MagicMock()
+        ok_response.__enter__.return_value = ok_response
+        ok_response.geturl.return_value = updater.API_URL
+        ok_response.headers = {}
+        ok_response.read.side_effect = [b'{"ok": true}', b""]
+
+        opener = mock.Mock()
+        opener.open.side_effect = [TimeoutError("timed out"), ok_response]
+
+        with mock.patch.object(updater.request, "build_opener", return_value=opener), \
+                mock.patch.object(updater, "DOWNLOAD_RETRY_DELAY", 0.0):
+            payload = updater._download(updater.API_URL)
+        self.assertEqual(payload, b'{"ok": true}')
+        self.assertEqual(opener.open.call_count, 2)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
